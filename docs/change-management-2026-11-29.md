@@ -28,12 +28,13 @@
 
 - API typecheck/build: PASS
 - Web typecheck/build: PASS
-- API unit/integration tests: PASS (16 files, 68 passed, 2 skipped)
-- `git diff --check`: 実行予定
+- API unit/integration tests: PASS (16 files, 70 passed, 2 skipped)
+- `git diff --check`: PASS
 - lint: `tsc --noEmit`相当のみ。独立lint設定は未確認。
 - Playwright/実ブラウザ: 未検証
-- D1 remote migration state: 未確認
-- 本番Worker version/frontend asset: デプロイ前のため未確認
+- D1 remote migration state: PASS（No migrations to apply）
+- 本番Worker version: `734b9e35-81f3-4791-a32c-af9e68cda70a`
+- 配信frontend asset: `index-B0dqJSwF.js`, `index-BoykmX_M.css` を本番ログイン画面で確認
 
 ## ロールバック
 
@@ -47,3 +48,10 @@
 - 独立security-review subagentは実行環境障害でリポジトリを読めず、合格判定なし。
 - 実ブラウザでの未認証URL、CSRF、複数タブ、睡眠/復帰、セッション警告、未保存データ警告は未検証。
 - CSRFは同一オリジンのOriginまたはRefererを必須化し、API v1のprivate responseに`Cache-Control: no-store`を付与済み。コードレビューとテストで確認する。
+
+## 本番反映
+
+- Worker deploy: PASS（2026-11-29 JST）
+- ヘルスチェック: PASS（`https://timedock.5029yousuke.workers.dev/health`）
+- D1 migration apply: 未実施。remote list は「No migrations to apply」。
+- 実画面: ログイン画面の表示と最新assetロードを確認。認証後の各業務画面、長時間セッション、複数タブは未検証。
