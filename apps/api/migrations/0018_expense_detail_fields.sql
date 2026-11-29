@@ -1,0 +1,9 @@
+ALTER TABLE expense_items ADD COLUMN receipt TEXT;
+ALTER TABLE expense_items ADD COLUMN business_name TEXT;
+ALTER TABLE expense_items ADD COLUMN reason TEXT;
+ALTER TABLE expense_items ADD COLUMN usage_period TEXT;
+ALTER TABLE expense_items ADD COLUMN origin TEXT;
+ALTER TABLE expense_items ADD COLUMN destination TEXT;
+ALTER TABLE expense_items ADD COLUMN unit_price INTEGER;
+ALTER TABLE expense_items ADD COLUMN quantity INTEGER;
+ALTER TABLE expense_items ADD COLUMN billing_company TEXT;

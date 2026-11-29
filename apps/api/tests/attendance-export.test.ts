@@ -2,7 +2,19 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { DOMParser } from "@xmldom/xmldom";
-import { attendanceFilename, createAttendanceWorkbookFromTemplate } from "../src/attendance/export";
+import { attendanceFilename, createAttendanceWorkbookFromTemplate, effectiveOvertimeComment } from "../src/attendance/export";
+
+describe("effective overtime comment", () => {
+  it("prefers an explicitly stored monthly report value, including blank", () => {
+    expect(effectiveOvertimeComment({ overtime_comment: "" }, { overtime_comment: "test" })).toBe("");
+    expect(effectiveOvertimeComment({ overtime_comment: "実績メモ" }, { overtime_comment: "test" })).toBe("実績メモ");
+  });
+
+  it("falls back to the legacy monthly input when no report row exists", () => {
+    expect(effectiveOvertimeComment(null, { overtime_comment: "test" })).toBe("test");
+    expect(effectiveOvertimeComment(undefined, null)).toBeUndefined();
+  });
+});
 
 describe("attendance workbook export", () => {
   it.skipIf(!existsSync("D:/yusuke/ダウンロード/ABCS正社員（普通）勤務表M月(氏名).xlsm"))("keeps the real ABCS XLSM worksheets well-formed", () => {
@@ -140,7 +152,14 @@ describe("attendance workbook export", () => {
     const workbookXml = strFromU8(workbook["xl/workbook.xml"]);
     expect(expenseSheet).toContain('r="A11"');
     expect(expenseSheet).toContain('r="C11"');
+    expect(expenseSheet).toMatch(/r="A11"[^>]*>[^<]*<v>11<\/v>/);
+    expect(expenseSheet).toMatch(/r="B11"[^>]*>[^<]*<v>4<\/v>/);
     expect(expenseSheet).toContain("客先訪問");
+    expect(expenseSheet).toMatch(/r="G12"[^>]*t="inlineStr"[^>]*>[\s\S]*?客先訪問/);
+    expect(expenseSheet).toMatch(/r="S11"[^>]*t="s"[^>]*>[\s\S]*?<v>54<\/v>/);
+    expect(expenseSheet).toMatch(/r="Z11"[^>]*t="s"[^>]*>[\s\S]*?<v>55<\/v>/);
+    expect(expenseSheet).toMatch(/r="A6"[^>]*>[\s\S]*?<f>[^<]*作業実績表\(ABC用\)[^<]*A9[\s\S]*?<v>46327<\/v>/);
+    expect(expenseSheet).toMatch(/r="J6"[^>]*>[\s\S]*?<f>[^<]*作業実績表\(ABC用\)[^<]*C9[\s\S]*?<v>テスト利用者<\/v>/);
     expect(expenseSheet).toContain('r="X11"');
     expect(expenseSheet).toContain('r="AA11"');
     expect(expenseSheet).toMatch(/r="AB11"[^>]*>[\s\S]*?<f[^>]*(?:\/>|>[\s\S]*?<\/f>)[\s\S]*?<v>1200<\/v>/);
@@ -151,6 +170,36 @@ describe("attendance workbook export", () => {
     expect(workbookXml).toMatch(/name="立替金明細書\(No2\)"[^>]*state="hidden"/);
     expect(workbookXml).toMatch(/name="立替金明細書\(No3\)"[^>]*state="hidden"/);
     expect(workbookXml).not.toMatch(/name="領収書添付用紙"[^>]*state="hidden"/);
+  });
+
+  it.skipIf(!existsSync("D:/yusuke/ダウンロード/作業報告書・作業実績報告書(SP用)Ver2.2.xlsx"))("transfers expense detail and separates customer billing across pages", () => {
+    const template = readFileSync("D:/yusuke/ダウンロード/作業報告書・作業実績報告書(SP用)Ver2.2.xlsx");
+    const expenses = Array.from({ length: 18 }, (_, index) => ({
+      expense_date: `2026-11-${String(index + 1).padStart(2, "0")}`,
+      category: "交通費", receipt: "〇", business_name: `訪問${index + 1}`, reason: `理由${index + 1}`,
+      usage_institution: "1日", origin: "金沢", destination: "東京", unit_price: 600, quantity: 2,
+      amount: 1200, billing_company: index === 0 ? "顧客A" : null,
+    }));
+    const workbook = unzipSync(createAttendanceWorkbookFromTemplate(template, {
+      format: "sp_report", month: "2026-11", generatedAt: "2026-11-20T06:00:00.000Z",
+      profile: {}, entries: [], leaveRequests: [], expenses, report: null, displayName: "テスト利用者",
+    }));
+    const first = strFromU8(workbook["xl/worksheets/sheet4.xml"]);
+    const second = strFromU8(workbook["xl/worksheets/sheet5.xml"]);
+    const workbookXml = strFromU8(workbook["xl/workbook.xml"]);
+    for (const text of ["訪問1", "理由1", "1日", "金沢", "東京", "顧客A"]) expect(first).toContain(text);
+    expect(first).toMatch(/r="X11"[^>]*><v>600<\/v>/);
+    expect(first).toMatch(/r="AA11"[^>]*><v>2<\/v>/);
+    expect(first).toMatch(/r="AB11"[^>]*t="str"[^>]*>[\s\S]*?<v><\/v>/);
+    expect(first).toMatch(/r="AE11"[^>]*>[\s\S]*?<v>1200<\/v>/);
+    expect(first).toMatch(/r="AB45"[^>]*>[\s\S]*?<v>19200<\/v>/);
+    expect(first).toMatch(/r="AE45"[^>]*>[\s\S]*?<v>1200<\/v>/);
+    expect(first).toMatch(/r="AB46"[^>]*>[\s\S]*?<v>20400<\/v>/);
+    expect(first).toMatch(/r="AE46"[^>]*>[\s\S]*?<v>1200<\/v>/);
+    expect(first).toMatch(/r="AB47"[^>]*>[\s\S]*?<v>21600<\/v>/);
+    expect(second).toContain("訪問18");
+    expect(workbookXml).not.toMatch(/name="立替金明細書\(No2\)"[^>]*state="hidden"/);
+    expect(workbookXml).toMatch(/name="立替金明細書\(No3\)"[^>]*state="hidden"/);
   });
 
   it.skipIf(!existsSync("D:/yusuke/ダウンロード/作業報告書・作業実績報告書(SP用)Ver2.2.xlsx"))("keeps overtime-only comments out of the monthly report sheet", () => {

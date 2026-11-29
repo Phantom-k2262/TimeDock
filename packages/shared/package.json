@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "exports": { ".": "./src/contracts.ts" },
+  "exports": { ".": "./src/contracts.ts", "./account-policy": "./src/account-policy.ts", "./attendance-work-codes": "./src/attendance-work-codes.ts" },
   "scripts": {
     "build": "tsc --noEmit",
     "lint": "tsc --noEmit",

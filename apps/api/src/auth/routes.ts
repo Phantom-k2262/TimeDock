@@ -18,10 +18,17 @@ function error(c: any, status: 400 | 401 | 500, code: string, message: string) {
 
 function userFromRow(row: Record<string, unknown>): SessionUser {
   const legacyRole = row.role === "admin" ? "system_admin" : row.role === "approver" ? "verifier" : "member";
-  return { ...UserSchema.parse({ id: row.id, loginId: row.login_id, displayName: row.display_name, role: row.account_type ?? legacyRole }), tenantId: row.primary_tenant_id ? String(row.primary_tenant_id) : undefined, exportFormat: (row.export_format as SessionUser["exportFormat"]) ?? "abcs_regular", suspendedAt: row.suspended_at as string | null };
+  const accountCategory = (row.account_category as "ABC" | "Bees" | "ABCS" | "SP" | null) ?? null;
+  return { ...UserSchema.parse({ id: row.id, loginId: row.login_id, displayName: row.display_name, role: row.account_type ?? legacyRole, accountCategory }), tenantId: row.primary_tenant_id ? String(row.primary_tenant_id) : undefined, suspendedAt: row.suspended_at as string | null };
 }
 
 export const authRoutes = new Hono<{ Bindings: AuthBindings }>();
+
+authRoutes.use("*", async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  c.header("Pragma", "no-cache");
+  await next();
+});
 
 authRoutes.post("/password/login", async (c) => {
   const body = await c.req.json().catch(() => null);
@@ -29,7 +36,7 @@ authRoutes.post("/password/login", async (c) => {
   if (!parsed.success) return error(c, 400, "VALIDATION_ERROR", "ログインIDまたはパスワードが正しくありません");
   if (!c.env.DB) return error(c, 500, "INTERNAL_ERROR", "認証サービスを利用できません");
 
-  const result = await c.env.DB.prepare("SELECT u.id, u.login_id, u.display_name, u.role, u.account_type, u.primary_tenant_id, u.export_format, u.two_factor_required, u.two_factor_enrolled_at, u.suspended_at, p.hash, p.failed_attempts, p.blocked_until FROM users u JOIN password_credentials p ON p.user_id = u.id WHERE u.login_id = ?1 AND u.disabled_at IS NULL").bind(parsed.data.loginId).first<Record<string, unknown>>();
+  const result = await c.env.DB.prepare("SELECT u.id, u.login_id, u.display_name, u.role, u.account_type, u.account_category, u.primary_tenant_id, u.two_factor_required, u.two_factor_enrolled_at, u.suspended_at, p.hash, p.failed_attempts, p.blocked_until FROM users u JOIN password_credentials p ON p.user_id = u.id WHERE u.login_id = ?1 AND u.disabled_at IS NULL").bind(parsed.data.loginId).first<Record<string, unknown>>();
   const nowIso = new Date().toISOString();
   const blockedUntil = result?.blocked_until ? new Date(String(result.blocked_until)) : null;
   if (blockedUntil && blockedUntil.getTime() > Date.now()) return error(c, 401, "UNAUTHENTICATED", "ログインIDまたはパスワードが正しくありません");
@@ -53,12 +60,18 @@ authRoutes.post("/password/login", async (c) => {
   return c.json({ user, twoFactor: { required: user.role !== "system_admin" && result.two_factor_required !== 0, enrolled: Boolean(result.two_factor_enrolled_at), verified: user.role === "system_admin" || result.two_factor_required === 0 } });
 });
 authRoutes.get("/me", async (c) => {
+  const user = await getSessionUser(c, true);
+  if (!user || !c.env.DB) return error(c, 401, "UNAUTHENTICATED", "ログインが必要です");
+  const row = await c.env.DB.prepare("SELECT two_factor_required, two_factor_enrolled_at, two_factor_verified_at, expires_at, last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?1 AND s.revoked_at IS NULL").bind(await hashSessionId(readSessionId(c.req.raw)!)).first<Record<string, unknown>>();
+  return c.json({ user, session: { expiresAt: row?.expires_at ?? null, lastSeenAt: row?.last_seen_at ?? null }, twoFactor: { required: user.role !== "system_admin" && row?.two_factor_required !== 0, enrolled: Boolean(row?.two_factor_enrolled_at), verified: user.role === "system_admin" || row?.two_factor_required === 0 || Boolean(row?.two_factor_verified_at) } });
+});
+
+authRoutes.post("/session/refresh", async (c) => {
+  const user = await getSessionUser(c, true, true);
+  if (!user || !c.env.DB) return error(c, 401, "UNAUTHENTICATED", "セッションの有効期限が切れています。再度ログインしてください");
   const sessionId = readSessionId(c.req.raw);
-  if (!sessionId || !c.env.DB) return error(c, 401, "UNAUTHENTICATED", "ログインが必要です");
-  const row = await c.env.DB.prepare("SELECT u.id, u.login_id, u.display_name, u.role, u.account_type, u.primary_tenant_id, u.export_format, u.two_factor_required, u.two_factor_enrolled_at, u.suspended_at, s.two_factor_verified_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?1 AND s.revoked_at IS NULL AND s.expires_at > ?2 AND u.disabled_at IS NULL").bind(await hashSessionId(sessionId), new Date().toISOString()).first<Record<string, unknown>>();
-  if (!row) return error(c, 401, "UNAUTHENTICATED", "ログインが必要です");
-  const user = userFromRow(row);
-  return c.json({ user, twoFactor: { required: user.role !== "system_admin" && row.two_factor_required !== 0, enrolled: Boolean(row.two_factor_enrolled_at), verified: user.role === "system_admin" || row.two_factor_required === 0 || Boolean(row.two_factor_verified_at) } });
+  const row = sessionId ? await c.env.DB.prepare("SELECT expires_at, last_seen_at FROM sessions WHERE id_hash = ?1 AND revoked_at IS NULL").bind(await hashSessionId(sessionId)).first<Record<string, unknown>>() : null;
+  return c.json({ ok: true, user, session: { expiresAt: row?.expires_at ?? null, lastSeenAt: row?.last_seen_at ?? null } });
 });
 
 authRoutes.post("/2fa/setup", async (c) => {
@@ -106,6 +119,17 @@ authRoutes.post("/logout", async (c) => {
   const sessionId = readSessionId(c.req.raw);
   if (sessionId && c.env.DB) await c.env.DB.prepare("UPDATE sessions SET revoked_at = ?1 WHERE id_hash = ?2 AND revoked_at IS NULL").bind(new Date().toISOString(), await hashSessionId(sessionId)).run();
   c.header("Set-Cookie", clearSessionCookie());
+  c.header("Clear-Site-Data", '"cache"');
+  return c.body(null, 204);
+});
+
+authRoutes.put("/account-category", async (c) => {
+  const user = await getSessionUser(c);
+  if (!user) return error(c, 401, "UNAUTHENTICATED", "ログインが必要です");
+  const body = await c.req.json().catch(() => null) as { accountCategory?: unknown } | null;
+  const category = body?.accountCategory;
+  if (category !== null && category !== "" && !["ABC", "Bees", "ABCS", "SP"].includes(String(category))) return error(c, 400, "VALIDATION_ERROR", "所属カテゴリーを確認してください");
+  await c.env.DB.prepare("UPDATE users SET account_category = ?1, updated_at = ?2 WHERE id = ?3").bind(category || null, new Date().toISOString(), user.id).run();
   return c.body(null, 204);
 });
 
@@ -119,5 +143,6 @@ authRoutes.post("/password/change", async (c) => {
   if (!current || !(await verifyPassword(parsed.data.currentPassword, current.hash))) return error(c, 401, "UNAUTHENTICATED", "現在のパスワードが正しくありません");
   const nextHash = await hashPassword(parsed.data.password);
   await c.env.DB.prepare("UPDATE password_credentials SET hash = ?1, updated_at = ?2, failed_attempts = 0, blocked_until = NULL WHERE user_id = ?3").bind(nextHash, new Date().toISOString(), user.id).run();
+  await c.env.DB.prepare("UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?1) WHERE user_id = ?2").bind(new Date().toISOString(), user.id).run();
   return c.body(null, 204);
 });

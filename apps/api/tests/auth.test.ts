@@ -48,12 +48,16 @@ describe("password session routes", () => {
     const login = await authRoutes.request("/password/login", { method: "POST", body: JSON.stringify({ loginId: "admin", password: "long enough" }), headers: { "Content-Type": "application/json" } }, env);
     expect(login.status).toBe(200);
     expect(login.headers.get("Set-Cookie")).toContain("HttpOnly");
+    expect(login.headers.get("Set-Cookie")).toContain("SameSite=Strict");
     expect(((await login.json()) as { user: { loginId: string } }).user.loginId).toBe("admin");
 
     const cookie = login.headers.get("Set-Cookie")!.split(";")[0];
     const me = await authRoutes.request("/me", { headers: { Cookie: cookie } }, env);
     expect(me.status).toBe(200);
     expect(((await me.json()) as { user: { role: string } }).user.role).toBe("system_admin");
+
+    const refreshed = await authRoutes.request("/session/refresh", { method: "POST", headers: { Cookie: cookie } }, env);
+    expect(refreshed.status).toBe(200);
 
     const logout = await authRoutes.request("/logout", { method: "POST", headers: { Cookie: cookie } }, env);
     expect(logout.status).toBe(204);

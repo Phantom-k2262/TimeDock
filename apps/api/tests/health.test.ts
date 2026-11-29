@@ -4,6 +4,12 @@ import app from "../src/index";
 afterEach(() => vi.restoreAllMocks());
 
 describe("health endpoint", () => {
+  it("does not expose retired approval or per-user export-format routes", async () => {
+    const env = { APP_ENV: "test", ASSETS: { fetch: async () => new Response("not found", { status: 404 }) } } as never;
+    expect((await app.request("/api/v1/approvals", undefined, env)).status).toBe(404);
+    expect((await app.request("/api/v1/admin/export-formats", undefined, env)).status).toBe(404);
+  });
+
   it("reports the API as healthy", async () => {
     const response = await app.request("/health", undefined, { APP_ENV: "test" } as never);
     expect(response.status).toBe(200);
@@ -24,6 +30,17 @@ describe("health endpoint", () => {
   it("uses the fallback on the versioned route as well", async () => {
     const response = await app.request("/api/v1/health", undefined, {} as never);
     expect(await response.json()).toMatchObject({ environment: "unknown" });
+  });
+
+  it("rejects state-changing API requests without same-origin provenance", async () => {
+    const response = await app.request("/api/v1/auth/logout", { method: "POST" }, { APP_ENV: "test" } as never);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
+  });
+
+  it("marks authenticated API responses as non-cacheable", async () => {
+    const response = await app.request("/api/v1/auth/me", undefined, { APP_ENV: "test" } as never);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
   });
 
   it("returns a request id and hides exception details from clients", async () => {

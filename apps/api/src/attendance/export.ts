@@ -101,9 +101,9 @@ export function attendanceFilename(format: AttendanceExportFormat, targetMonth: 
   return `作業報告書・作業実績報告書(SP用)Ver2.2_${person}.${extension}`;
 }
 
-const abcsWorkCodes = new Set(["", "*", "F", "Y", "H", "T", "TH", "TN", "THN", "D", "DH", "K", "KH"]);
-const abcsTimeRequiredCodes = new Set(["F", "H", "DH", "KH", "TH", "THN"]);
-const abcsTimeForbiddenCodes = new Set(["T", "TN", "D", "Y", "K"]);
+const abcsWorkCodes = new Set(["", "*", "F", "Y", "H", "T", "TH", "TM", "THM", "TN", "THN", "D", "DH", "K", "KH"]);
+const abcsTimeRequiredCodes = new Set(["F", "H", "DH", "KH", "TH", "THM", "THN"]);
+const abcsTimeForbiddenCodes = new Set(["T", "TM", "TN", "D", "Y", "K"]);
 
 function timeMinutes(value: unknown) {
   if (typeof value !== "string" || !/^\d{1,2}:\d{2}$/.test(value)) return null;
@@ -145,6 +145,14 @@ export function summarizeAttendanceEntries(entries: Array<Record<string, unknown
     breakMinutes += ordinary + night;
   }
   return { workDays, totalMinutes, overtimeMinutes, breakMinutes };
+}
+
+export function effectiveOvertimeComment(
+  report: Record<string, unknown> | null | undefined,
+  monthlyInput: Record<string, unknown> | null | undefined,
+) {
+  if (report && Object.prototype.hasOwnProperty.call(report, "overtime_comment")) return report.overtime_comment;
+  return monthlyInput?.overtime_comment;
 }
 
 export function validateAbcsAttendanceExport(profile: Record<string, unknown> | null, entries: Array<Record<string, unknown>>, month: string, overtimeComment?: unknown): AttendanceExportValidation {
@@ -436,12 +444,20 @@ function expenseRowCapacity(path: string) {
 
 function clearExpenseInputs(xml: string, firstRow: number, lastRow: number) {
   const references: string[] = [];
+  const inputColumns = [1, 2, 3, 6, 7, 12, 15, 20, 24, 27, 28, 31, 34];
   for (let row = firstRow; row <= lastRow; row += 2) {
-    // Clear every detail field so sample values cannot leak into a real export.
+    // Clear editable detail fields so sample values cannot leak into a real export.
+    // S and Z are template-owned fixed separators and must remain "～" and "×".
     // clearCells retains formula bodies and their existing cache by design.
-    for (let column = 1; column <= 38; column += 1) references.push(`${excelColumn(column)}${row}`);
+    for (const column of inputColumns) references.push(`${excelColumn(column)}${row}`);
+    references.push(`G${row + 1}`);
   }
   return clearCells(xml, references);
+}
+
+function expenseDateParts(value: unknown) {
+  const match = String(value ?? "").match(/^\d{4}-(\d{2})-(\d{2})/);
+  return match ? { month: Number(match[1]), day: Number(match[2]) } : null;
 }
 
 function applySpExpenseInputs(entries: Record<string, Uint8Array>, input: TemplateInput, changedPaths: Set<string>) {
@@ -460,13 +476,20 @@ function applySpExpenseInputs(entries: Record<string, Uint8Array>, input: Templa
     for (let row = firstRow; row <= lastRow && expenseIndex < input.expenses.length; row += 2, expenseIndex += 1) {
       const expense = input.expenses[expenseIndex];
       const values: Array<[string, unknown, boolean?]> = [];
-      if (expense.expense_date) values.push([`A${row}`, excelSerial(String(expense.expense_date)), true]);
+      const date = expenseDateParts(expense.expense_date);
+      if (date) values.push([`A${row}`, date.month, true], [`B${row}`, date.day, true]);
       if (expense.category) values.push([`C${row}`, expense.category]);
-      if (expense.description) values.push([`G${row}`, expense.description]);
+      if (expense.receipt) values.push([`F${row}`, expense.receipt]);
+      if (expense.business_name) values.push([`G${row}`, expense.business_name]);
+      if (expense.reason ?? expense.description) values.push([`G${row + 1}`, expense.reason ?? expense.description]);
+      if (expense.usage_institution) values.push([`L${row}`, expense.usage_institution]);
+      if (expense.origin) values.push([`O${row}`, expense.origin]);
+      if (expense.destination) values.push([`T${row}`, expense.destination]);
+      if (expense.billing_company) values.push([`AH${row}`, expense.billing_company]);
       if (expense.amount !== null && expense.amount !== undefined && expense.amount !== "") {
-        // The current model stores a total amount, while the template calculates
-        // amount as unit price × count. Represent the total as one unit.
-        values.push([`X${row}`, Number(expense.amount), true], [`AA${row}`, 1, true]);
+        const unitPrice = expense.unit_price === null || expense.unit_price === undefined || expense.unit_price === "" ? Number(expense.amount) : Number(expense.unit_price);
+        const quantity = expense.quantity === null || expense.quantity === undefined || expense.quantity === "" ? 1 : Number(expense.quantity);
+        values.push([`X${row}`, unitPrice, true], [`AA${row}`, quantity, true]);
       }
       if (values.length) xml = patchCells(xml, values);
     }
@@ -500,6 +523,13 @@ function refreshSpReportReferenceCaches(xml: string, workXml: string) {
     if (cachePattern.test(content)) return `<c${nextAttributes}>${content.replace(cachePattern, cached)}</c>`;
     return `<c${nextAttributes}>${content}</c>`.replace(/<\/c>$/, `${cached}</c>`);
   });
+}
+function refreshSpExpenseHeaderCaches(entries: Record<string, Uint8Array>, workXml: string) {
+  for (const name of ["立替金明細書", "立替金明細書(No2)", "立替金明細書(No3)"]) {
+    const path = worksheetPath(entries, [name]);
+    if (!path) continue;
+    entries[path] = strToU8(refreshSpReportReferenceCaches(strFromU8(entries[path]), workXml));
+  }
 }
 function monthlyReportBody(report: Record<string, unknown> | null | undefined) {
   return [report?.summary, report?.achievements, report?.next_steps].filter(isMeaningfulReportValue).map((value) => String(value)).join("\n\n");
@@ -582,33 +612,39 @@ function refreshSpExpenseFormulaCaches(entries: Record<string, Uint8Array>, inpu
   const pageNames = ["立替金明細書", "立替金明細書(No2)", "立替金明細書(No3)"];
   const pages = pageNames.map((name) => ({ name, path: worksheetPath(entries, [name]) })).filter((page): page is { name: string; path: string } => Boolean(page.path));
   let expenseIndex = 0;
-  const pageTotals: number[] = [];
+  const pageTotals: Array<{ own: number; customer: number }> = [];
   for (const page of pages) {
     const { firstRow, lastRow } = expenseRowCapacity(page.path);
     let xml = strFromU8(entries[page.path]);
-    let total = 0;
+    let ownTotal = 0;
+    let customerTotal = 0;
     for (let row = firstRow; row <= lastRow; row += 2, expenseIndex += 1) {
       const expense = input.expenses[expenseIndex];
       const amount = expense && expense.amount !== null && expense.amount !== undefined && expense.amount !== "" ? Number(expense.amount) : 0;
       const numericAmount = Number.isFinite(amount) ? amount : 0;
-      if (expense) total += numericAmount;
+      const customerBilled = Boolean(String(expense?.billing_company ?? "").trim());
+      if (expense) {
+        if (customerBilled) customerTotal += numericAmount;
+        else ownTotal += numericAmount;
+      }
       const amountReference = `AB${row}`;
       const reimbursedReference = `AE${row}`;
-      if (new RegExp(`<c\\b[^>]*\\br="${amountReference}"[^>]*>[\\s\\S]*?<f\\b`).test(xml)) xml = patchTypedFormulaCache(xml, amountReference, numericAmount, "number");
-      if (new RegExp(`<c\\b[^>]*\\br="${reimbursedReference}"[^>]*>[\\s\\S]*?<f\\b`).test(xml)) xml = patchTypedFormulaCache(xml, reimbursedReference, "", "string");
+      if (new RegExp(`<c\\b[^>]*\\br="${amountReference}"[^>]*>[\\s\\S]*?<f\\b`).test(xml)) xml = patchTypedFormulaCache(xml, amountReference, customerBilled ? "" : numericAmount, customerBilled ? "string" : "number");
+      if (new RegExp(`<c\\b[^>]*\\br="${reimbursedReference}"[^>]*>[\\s\\S]*?<f\\b`).test(xml)) xml = patchTypedFormulaCache(xml, reimbursedReference, customerBilled ? numericAmount : "", customerBilled ? "number" : "string");
     }
     const totalRow = page.path.endsWith("sheet4.xml") ? 45 : 51;
-    for (const [reference, value] of [[`AB${totalRow}`, total], [`AE${totalRow}`, 0]] as const) {
+    for (const [reference, value] of [[`AB${totalRow}`, ownTotal], [`AE${totalRow}`, customerTotal]] as const) {
       if (new RegExp(`<c\\b[^>]*\\br="${reference}"[^>]*>[\\s\\S]*?<f\\b`).test(xml)) xml = patchTypedFormulaCache(xml, reference, value, "number");
     }
     entries[page.path] = strToU8(xml);
-    pageTotals.push(total);
+    pageTotals.push({ own: ownTotal, customer: customerTotal });
   }
   const firstPage = pages[0];
   if (firstPage) {
     let xml = strFromU8(entries[firstPage.path]);
-    const total = pageTotals.reduce((sum, value) => sum + value, 0);
-    for (const [reference, value] of [["AB46", total], ["AE46", 0], ["AB47", total]] as const) {
+    const ownTotal = pageTotals.reduce((sum, page) => sum + page.own, 0);
+    const customerTotal = pageTotals.reduce((sum, page) => sum + page.customer, 0);
+    for (const [reference, value] of [["AB46", ownTotal], ["AE46", customerTotal], ["AB47", ownTotal + customerTotal]] as const) {
       if (new RegExp(`<c\\b[^>]*\\br="${reference}"[^>]*>[\\s\\S]*?<f\\b`).test(xml)) xml = patchTypedFormulaCache(xml, reference, value, "number");
     }
     entries[firstPage.path] = strToU8(xml);
@@ -1087,7 +1123,7 @@ function applySubmissionFormulaResults(xml: string, inputXml: string, entries: A
     G52: codeCount(["Y"]) + codeCount(["H"]) * 0.5,
     H52: codeCount(["K"]) + codeCount(["KH"]) * 0.5,
     I52: codeCount(["T"]) + codeCount(["TH"]) * 0.5,
-    J52: codeCount(["TN"]) + codeCount(["THN"]) * 0.5,
+    J52: codeCount(["TN", "TM"]) + codeCount(["THN", "THM"]) * 0.5,
     K52: entries.filter((entry) => byDay.get(Number(String(entry.work_date ?? "").slice(-2)))?.late).length,
     L52: monthlyHoursText,
   };
@@ -1295,6 +1331,7 @@ export function createAttendanceWorkbookFromTemplate(template: Uint8Array, input
   const employeeCode = profile.employee_code ?? "";
   const nameKana = profile.name_kana ?? name;
   const companyName = profile.company_name ?? "";
+  const contractResponsibleName = profile.contract_responsible_name ?? name;
   const divisionName = profile.division_name ?? "";
   const departmentName = profile.department_name ?? "";
   const projectName = profile.project_name ?? "";
@@ -1390,7 +1427,7 @@ export function createAttendanceWorkbookFromTemplate(template: Uint8Array, input
     if (!path) throw new Error("テンプレートに作業実績表(ABC用)シートがありません");
     changedPaths.add(path);
     let xml = clearSpReportInput(strFromU8(entries[path]));
-    xml = patchCells(xml, [["H1", generatedValue, true], ["E5", companyName], ["E6", name], ["A9", monthValue, true], ["C9", name], ["E9", projectName || clientName]]);
+    xml = patchCells(xml, [["H1", generatedValue, true], ["E5", companyName], ["E6", contractResponsibleName], ["A9", monthValue, true], ["C9", name], ["E9", projectName || clientName]]);
     for (const entry of input.entries) {
       const day = Number(String(entry.work_date ?? "").slice(-2));
       if (!Number.isInteger(day) || day < 1 || day > 31) continue;
@@ -1409,6 +1446,7 @@ export function createAttendanceWorkbookFromTemplate(template: Uint8Array, input
     refreshedXml = refreshSpWorkFormulaCaches(refreshedXml, input.entries);
     entries[path] = strToU8(refreshedXml);
     applySpMonthlyReport(entries, input, refreshedXml, changedPaths);
+    refreshSpExpenseHeaderCaches(entries, refreshedXml);
     refreshSpExpenseFormulaCaches(entries, input);
     requestFormulaRecalculation(entries);
     changedPaths.add("xl/workbook.xml");

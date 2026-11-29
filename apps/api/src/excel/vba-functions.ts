@@ -210,7 +210,7 @@ export function 勤務時間FromRanges(inputValues: readonly VbaValue[], codeVal
     const night = rangeNumber(inputValues, 6);
     let minutes = (values[0] * 1440) - (ordinary * 1440) - (night * 1440);
     if (input.flag === "") minutes -= (values[4] + values[6] + values[8] + values[10]) * 1440;
-    else if (["H", "DH", "KH", "TH", "THN"].includes(input.flag ?? "")) minutes -= values[4] * 1440;
+else if (["H", "DH", "KH", "TH", "THM", "THN"].includes(input.flag ?? "")) minutes -= values[4] * 1440;
     else if (!["*", "F"].includes(input.flag ?? "")) return VBA_EMPTY;
     return serialTime(minutes);
   } catch (error) {
@@ -230,7 +230,7 @@ export function 残業時間FromRanges(inputValues: readonly VbaValue[], codeVal
       minutes = (values[9] + values[2] - rangeNumber(inputValues, 6)) * 1440;
     } else if (flag === "F") {
       minutes = values[0] * 1440 > 465 ? values[0] * 1440 - 465 - ordinary - night : 0;
-    } else if (["", "H", "DH", "KH", "TH", "THN"].includes(flag)) {
+} else if (["", "H", "DH", "KH", "TH", "THM", "THN"].includes(flag)) {
       minutes = (values[7] + values[1]) * 1440 - ordinary - night;
     } else if (flag === "*") {
       minutes = values[0] * 1440 - ordinary - night;
@@ -302,7 +302,7 @@ export function 勤務時間(input: VbaWorkInput, table: readonly VbaCodeEntry[]
   let result = inOffice - ordinary - night;
   if (flag === "") {
     result -= interval(code.lunchStart, code.lunchEnd) + interval(code.eveningBreakStart, code.eveningBreakEnd) + interval(code.nightBreakStart, code.nightBreakEnd) + interval(code.deepNightBreakStart, code.deepNightBreakEnd);
-  } else if (["H", "DH", "KH", "TH", "THN"].includes(flag)) {
+} else if (["H", "DH", "KH", "TH", "THM", "THN"].includes(flag)) {
     result -= interval(code.lunchStart, code.lunchEnd);
   } else if (!["*", "F"].includes(flag)) {
     return VBA_EMPTY;
@@ -323,7 +323,7 @@ export function 残業時間(input: VbaWorkInput, table: readonly VbaCodeEntry[]
     result = interval(code.deepNightStart, code.deepNightEnd) + interval(code.earlyNightStart, code.earlyNightEnd) - night;
   } else if (flag === "F") {
     result = Math.max(0, interval(input.start, input.end) - ordinary - night - 465);
-  } else if (["", "H", "DH", "KH", "TH", "THN"].includes(flag)) {
+} else if (["", "H", "DH", "KH", "TH", "THM", "THN"].includes(flag)) {
     result = interval(code.nightStart, code.nightEnd) + interval(code.earlyStart, code.earlyEnd) - ordinary - night;
   } else if (flag === "*") {
     result = interval(input.start, input.end) - ordinary - night - 465;
