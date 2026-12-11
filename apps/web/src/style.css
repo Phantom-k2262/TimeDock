@@ -449,7 +449,7 @@ button:active { transform: translateY(1px); }
 .checkbox-field input { width: auto; }
 .checkbox-field.compact { margin: 0; color: #526079; font-size: .8rem; white-space: nowrap; }
 @media (max-width: 700px) { .list-heading, .section-heading { flex-direction: column; }.list-tools { justify-content: stretch; width: 100%; }.list-tools > * { flex: 1 1 130px; }.user-list-row { align-items: flex-start; flex-wrap: wrap; }.user-actions { width: 100%; justify-content: start; }.workspace-template-row { align-items: flex-start; flex-wrap: wrap; }.workspace-template-row .secondary-button { width: 100%; text-align: center; } }
-@media (max-width: 700px) { .account-admin-page .page-header > .primary-button { width: 100%; }.account-list-heading { align-items: stretch; }.account-filter-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }.account-filter-bar > * { width: 100%; }.account-filter-bar input, .account-filter-bar .text-button { grid-column: 1 / -1; }.account-table { overflow: visible; border: 0; }.account-table-head { display: none; }.account-table-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-width: 0; gap: .55rem .8rem; padding: .85rem; border: 1px solid #e5e9f0; border-radius: .55rem; margin: .55rem 0; }.account-table-row > span { font-size: .82rem; }.account-table-row > span::before { display: block; margin-bottom: .15rem; color: #718096; font-size: .7rem; font-weight: 700; }.account-table-row > span:nth-child(2)::before { content: "権限"; }.account-table-row > span:nth-child(3)::before { content: "所属カテゴリー"; }.account-table-row > span:nth-child(4)::before { content: "二段階認証"; }.account-table-row > span:nth-child(5)::before { content: "状態"; }.account-row-actions { grid-column: 2; grid-row: 1 / span 3; align-items: start; }.account-action-menu { right: 0; }.account-form-modal { max-height: calc(100dvh - 1.5rem); } }
+@media (max-width: 700px) { .account-admin-page .page-header > .primary-button { width: 100%; }.account-list-heading { align-items: stretch; }.account-filter-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }.account-filter-bar > * { width: 100%; }.account-filter-bar input, .account-filter-bar .text-button { grid-column: 1 / -1; }.account-table { overflow: visible; border: 0; }.account-table-head { display: none; }.account-table-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-width: 0; gap: .55rem .8rem; padding: .85rem; border: 1px solid #e5e9f0; border-radius: .55rem; margin: .55rem 0; }.account-table-row > span { font-size: .82rem; }.account-table-row > span::before { display: block; margin-bottom: .15rem; color: #718096; font-size: .7rem; font-weight: 700; }.account-table-row > span:nth-child(2)::before { content: "権限"; }.account-table-row > span:nth-child(3)::before { content: "所属カテゴリー"; }.account-table-row > span:nth-child(4)::before { content: "オンボーディング"; }.account-table-row > span:nth-child(5)::before { content: "状態"; }.account-row-actions { grid-column: 2; grid-row: 1 / span 3; align-items: start; }.account-action-menu { right: 0; }.account-form-modal { max-height: calc(100dvh - 1.5rem); } }
 @media (prefers-reduced-motion: reduce) { .account-table-row, .icon-button, .account-action-menu { transition: none; animation: none; }.icon-button:active { transform: none; } }
 @media (max-width: 700px) { .account-table-row > span:nth-child(4)::before { content: "オンボーディング"; }.account-table-row > span:nth-child(5)::before { content: "状態"; }.account-form-modal { max-height: calc(100dvh - 1.5rem); overflow-y: auto; } }
 @media (max-width: 560px) { .attendance-actions > *, .attendance-actions button { width: 100%; }.attendance-list-row { grid-template-columns: 1fr; gap: .25rem; } }
@@ -1048,4 +1048,58 @@ body.proxy-read-only .report-form {
   .announcement-tabs button,
   .notification-bell,
   .notification-item { transition: none; }
+}
+
+.account-edit-modal.form-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: min(560px, 100%);
+  max-width: none;
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.account-edit-modal .dialog-header h2 { margin: 0 0 .25rem; }
+.account-edit-modal .dialog-header p { margin: 0; }
+.account-edit-modal .dialog-body {
+  display: grid;
+  gap: 1.1rem;
+  align-content: start;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.account-edit-modal .dialog-footer.form-actions { margin-top: 0; }
+.account-edit-modal .dialog-body > label input,
+.account-edit-modal .dialog-body > label select { width: 100%; min-width: 0; }
+.account-two-factor-settings { display: grid; gap: .75rem; margin-top: .35rem; padding-top: 1rem; border-top: 1px solid #e5e9f0; }
+.account-two-factor-settings h3 { margin: 0; font-size: .98rem; }
+.two-factor-status-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; color: #334155; font-weight: 700; }
+.two-factor-status-enrolled { color: #147a4b; background: #e1f5e8; }
+.two-factor-status-pending_reenroll { color: #946200; background: #fff4d6; }
+.two-factor-status-not_enrolled { color: #718096; background: #eef1f5; }
+.two-factor-reset-card { display: grid; gap: .65rem; padding: .95rem 1rem 1rem; border: 1px solid #e5e9f0; border-radius: .7rem; background: #fff; }
+.two-factor-reset-card h4 { display: flex; align-items: center; gap: .45rem; margin: 0; color: #1e293b; font-size: .95rem; }
+.two-factor-reset-card p { margin: 0; color: #526079; font-size: .85rem; font-weight: 500; line-height: 1.6; }
+.two-factor-warning-icon { display: inline-grid; place-items: center; width: 1.15rem; height: 1.15rem; border: 1px solid #fec84b; border-radius: 999px; color: #b54708; background: #fffaeb; font-size: .75rem; font-weight: 800; }
+.danger-outline-button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; width: 100%; min-height: 2.75rem; border: 1px solid #f04438; border-radius: .5rem; color: #d92d20; background: #fff; font-weight: 700; cursor: pointer; }
+.danger-outline-button:hover:not(:disabled) { background: #fff5f5; }
+.danger-outline-button:disabled { opacity: .45; cursor: not-allowed; }
+.danger-solid-button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; border: 0; border-radius: .45rem; padding: .7rem 1rem; color: #fff; background: #d92d20; font-weight: 700; cursor: pointer; }
+.danger-solid-button:hover:not(:disabled) { background: #b42318; }
+.danger-solid-button:disabled { opacity: .65; cursor: wait; }
+.two-factor-reset-dialog { width: min(440px, 100%); padding: 0; overflow: hidden; }
+.two-factor-reset-dialog h2 { margin: 0; font-size: 1.05rem; line-height: 1.5; }
+.two-factor-reset-dialog .dialog-body p { margin: 0; color: #526079; line-height: 1.6; }
+.two-factor-reset-target { display: grid; gap: .55rem; margin: 1rem 0 0; padding: .85rem 1rem; border: 1px solid #e5e9f0; border-radius: .55rem; background: #f8fafc; }
+.two-factor-reset-target div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .5rem; }
+.two-factor-reset-target dt { margin: 0; color: #64748b; font-weight: 700; }
+.two-factor-reset-target dd { margin: 0; color: #1e293b; font-weight: 700; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .account-edit-modal.form-panel { max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .two-factor-reset-target div { grid-template-columns: 1fr; gap: .15rem; }
+  .danger-solid-button, .account-edit-modal .dialog-footer .secondary-button { width: 100%; }
 }

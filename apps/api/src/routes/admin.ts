@@ -19,7 +19,7 @@ function error(c: any, status: 400 | 401 | 403 | 404 | 409 | 422 | 500 | 503, co
 
 function user(row: Record<string, unknown>) {
   const legacyRole = row.role === "admin" ? "system_admin" : row.role === "approver" ? "verifier" : "member";
-    return { id: row.id, loginId: row.login_id, displayName: row.display_name, role: row.account_type ?? legacyRole, accountCategory: row.account_category ?? null, tenantId: row.primary_tenant_id, tenantName: row.tenant_name, tenantIds: row.tenant_ids ? String(row.tenant_ids).split(",") : [], tenantNames: row.tenant_names ? String(row.tenant_names).split("、") : [], disabledAt: row.disabled_at ?? null, suspendedAt: row.suspended_at ?? null, twoFactorRequired: row.two_factor_required !== 0, twoFactorEnrolled: Boolean(row.two_factor_enrolled_at), onboardingEnabled: row.onboarding_enabled !== 0, onboardingRequired: row.onboarding_required === 1, onboardingStatus: row.onboarding_status ?? "completed", onboardingCurrentStep: String(row.onboarding_current_step ?? ""), onboardingCompletedAt: row.onboarding_completed_at ?? null, onboardingTourVersion: String(row.onboarding_tour_version ?? "v1") };
+    return { id: row.id, loginId: row.login_id, displayName: row.display_name, role: row.account_type ?? legacyRole, accountCategory: row.account_category ?? null, tenantId: row.primary_tenant_id, tenantName: row.tenant_name, tenantIds: row.tenant_ids ? String(row.tenant_ids).split(",") : [], tenantNames: row.tenant_names ? String(row.tenant_names).split("、") : [], disabledAt: row.disabled_at ?? null, suspendedAt: row.suspended_at ?? null, twoFactorRequired: row.two_factor_required !== 0, twoFactorEnrolled: Boolean(row.two_factor_enrolled_at), twoFactorStatus: row.two_factor_enrolled_at ? "enrolled" : Number(row.two_factor_reset_pending) === 1 ? "pending_reenroll" : "not_enrolled", onboardingEnabled: row.onboarding_enabled !== 0, onboardingRequired: row.onboarding_required === 1, onboardingStatus: row.onboarding_status ?? "completed", onboardingCurrentStep: String(row.onboarding_current_step ?? ""), onboardingCompletedAt: row.onboarding_completed_at ?? null, onboardingTourVersion: String(row.onboarding_tour_version ?? "v1") };
 }
 
 function tenant(row: Record<string, unknown>) {
@@ -191,7 +191,7 @@ adminRoutes.get("/users", async (c) => {
   if (status === "active") where.push("u.disabled_at IS NULL AND u.suspended_at IS NULL");
   if (status === "suspended") where.push("u.suspended_at IS NOT NULL AND u.disabled_at IS NULL");
   if (status === "disabled") where.push("u.disabled_at IS NOT NULL");
-  const rows = await c.env.DB.prepare(`SELECT u.id, u.login_id, u.display_name, u.role, u.account_type, u.account_category, u.primary_tenant_id, t.name AS tenant_name, GROUP_CONCAT(tm.tenant_id) AS tenant_ids, GROUP_CONCAT(tall.name, '、') AS tenant_names, u.disabled_at, u.suspended_at, u.two_factor_required, u.two_factor_enrolled_at, COALESCE(uo.enabled, 0) AS onboarding_enabled, COALESCE(uo.required, 0) AS onboarding_required, COALESCE(uo.status, 'completed') AS onboarding_status, COALESCE(uo.current_step, '') AS onboarding_current_step, uo.completed_at AS onboarding_completed_at, COALESCE(uo.tour_version, 'v1') AS onboarding_tour_version FROM users u LEFT JOIN tenants t ON t.id = u.primary_tenant_id LEFT JOIN tenant_members tm ON tm.user_id = u.id LEFT JOIN tenants tall ON tall.id = tm.tenant_id AND tall.deleted_at IS NULL LEFT JOIN user_onboarding uo ON uo.user_id = u.id WHERE ${where.join(" AND ")} GROUP BY u.id ORDER BY u.${sort} ${order}`).bind(...values).all<Record<string, unknown>>();
+  const rows = await c.env.DB.prepare(`SELECT u.id, u.login_id, u.display_name, u.role, u.account_type, u.account_category, u.primary_tenant_id, t.name AS tenant_name, GROUP_CONCAT(tm.tenant_id) AS tenant_ids, GROUP_CONCAT(tall.name, '、') AS tenant_names, u.disabled_at, u.suspended_at, u.two_factor_required, u.two_factor_enrolled_at, COALESCE(uo.enabled, 0) AS onboarding_enabled, COALESCE(uo.required, 0) AS onboarding_required, COALESCE(uo.status, 'completed') AS onboarding_status, COALESCE(uo.current_step, '') AS onboarding_current_step, uo.completed_at AS onboarding_completed_at, COALESCE(uo.tour_version, 'v1') AS onboarding_tour_version, CASE WHEN u.two_factor_enrolled_at IS NOT NULL THEN 0 WHEN EXISTS (SELECT 1 FROM audit_events ae WHERE ae.entity_type = 'user' AND ae.entity_id = u.id AND ae.action = 'two_factor_reset') THEN 1 ELSE 0 END AS two_factor_reset_pending FROM users u LEFT JOIN tenants t ON t.id = u.primary_tenant_id LEFT JOIN tenant_members tm ON tm.user_id = u.id LEFT JOIN tenants tall ON tall.id = tm.tenant_id AND tall.deleted_at IS NULL LEFT JOIN user_onboarding uo ON uo.user_id = u.id WHERE ${where.join(" AND ")} GROUP BY u.id ORDER BY u.${sort} ${order}`).bind(...values).all<Record<string, unknown>>();
   return c.json({ users: rows.results.map(user) });
 });
 
@@ -315,16 +315,19 @@ adminRoutes.post("/users/:id/2fa/reset", async (c) => {
   const current = await accountManagerOrForbidden(c);
   if (!current.id) return current;
   const targetId = c.req.param("id");
-  const target = await c.env.DB.prepare("SELECT account_type, role FROM users WHERE id = ?1 AND disabled_at IS NULL").bind(targetId).first<{ account_type?: string; role?: string }>();
-  if (!target) return error(c, 404, "NOT_FOUND", "ユーザーが見つかりません");
+  const target = await c.env.DB.prepare("SELECT id, login_id, display_name, account_type, role, two_factor_required, two_factor_enrolled_at, disabled_at FROM users WHERE id = ?1").bind(targetId).first<{ id: string; login_id: string; display_name: string; account_type?: string; role?: string; two_factor_required: number; two_factor_enrolled_at: string | null; disabled_at: string | null }>();
+  if (!target || target.disabled_at) return error(c, 404, "NOT_FOUND", "ユーザーが見つかりません");
   if (target.account_type === "system_admin" || target.role === "admin") return error(c, 400, "VALIDATION_ERROR", "システム管理者の二段階認証はリセットできません");
+  if (!target.two_factor_enrolled_at) return error(c, 409, "TWO_FACTOR_NOT_ENROLLED", "二段階認証は未設定のためリセットできません");
   const now = new Date().toISOString();
+  const cleared = await c.env.DB.prepare("UPDATE users SET two_factor_secret = NULL, two_factor_enrolled_at = NULL, updated_at = ?1 WHERE id = ?2 AND disabled_at IS NULL AND two_factor_enrolled_at IS NOT NULL AND account_type != 'system_admin' AND COALESCE(role, '') != 'admin'").bind(now, targetId).run();
+  if (!cleared.meta.changes) return error(c, 409, "TWO_FACTOR_NOT_ENROLLED", "二段階認証は未設定のためリセットできません");
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE users SET two_factor_secret = NULL, two_factor_enrolled_at = NULL, two_factor_required = 1, updated_at = ?1 WHERE id = ?2").bind(now, targetId),
-    c.env.DB.prepare("UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?1) WHERE user_id = ?2").bind(now, targetId),
-    c.env.DB.prepare("DELETE FROM two_factor_recovery_codes WHERE user_id = ?1").bind(targetId),
+    c.env.DB.prepare("UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?1) WHERE user_id = ?2 AND revoked_at IS NULL AND (created_at IS NULL OR created_at <= ?1)").bind(now, targetId),
+    c.env.DB.prepare("DELETE FROM two_factor_recovery_codes WHERE user_id = ?1 AND created_at <= ?2").bind(targetId, now),
+    writeUserAudit(c.env.DB, current.id, targetId, "two_factor_reset", { loginId: target.login_id, displayName: target.display_name, twoFactorRequired: target.two_factor_required !== 0 }, now),
   ]);
-  return c.json({ ok: true, required: true });
+  return c.json({ ok: true, twoFactorRequired: target.two_factor_required !== 0, twoFactorEnrolled: false, twoFactorStatus: "pending_reenroll" });
 });
 
 adminRoutes.delete("/users/:id", async (c) => {

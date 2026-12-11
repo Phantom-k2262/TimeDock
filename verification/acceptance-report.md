@@ -93,3 +93,13 @@ G0 evidence: workspace typecheck, unit smoke tests, and build pass. This does no
 - Cross-category Excel download, read-only proxy export, and downloaded workbook-content checks: NOT VERIFIED without authenticated browser credentials.
 - Production deployment: PASS; Worker version `61ecac2a-29f1-449d-849e-48cc9a3b87b2`.
 - Production health: PASS (`/health` returned `ok: true`).
+
+## Admin two-factor reset — 2026-12-11
+
+Verifier: V1. V1 did not change application code under `apps/`, `packages/`, or style/source files. No findings file; no defect found.
+
+| ID | Result | Command | Evidence |
+|---|---|---|---|
+| 2FA-RESET | PASS | Static review of `apps/api/src/routes/admin.ts`, `apps/web/src/main.tsx`, `apps/web/src/TwoFactorSettings.tsx`, `apps/web/src/twoFactorStatus.ts`, `apps/web/src/style.css`, `apps/api/tests/two-factor-reset.test.ts`, `apps/web/src/twoFactorReset.test.tsx` | `/admin/users` returns `AdminUsersPage`, which renders `AccountListPage`. The row menu calls `openTwoFactorReset(item)` and the edit modal calls `openTwoFactorReset(editing)`; both share `TwoFactorResetConfirm` → `confirmTwoFactorReset`. The reset `UPDATE` sets `two_factor_secret = NULL, two_factor_enrolled_at = NULL, updated_at = ?1` and does not assign `two_factor_required`. Audit `details_json` is `{ loginId, displayName, twoFactorRequired }` only. Sessions with `created_at` null or `<=` reset time are revoked. A second reset of an unenrolled user returns 409. Unauthorized callers get 403. |
+| 2FA-RESET-API | PASS | `corepack pnpm --filter @timesheet/api exec vitest run tests/two-factor-reset.test.ts` | 1 file, 6 passed |
+| 2FA-RESET-WEB | PASS | `corepack pnpm --filter @timesheet/web test -- src/twoFactorReset.test.tsx` | File argument accepted. 1 file, 4 passed (`vitest run src/twoFactorReset.test.tsx`) |

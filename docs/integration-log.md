@@ -111,3 +111,16 @@
 - Production deployment: PASS; Worker version `0456bbc5-d9a9-499e-a9e9-0c6db052ace8`.
 - Production health: PASS (`/health` returned `ok: true`).
 - Not verified: creating a real account end-to-end, rerun through a fresh login, mobile visual layout, and onboarding tour completion across multiple devices. These require a disposable test account and credentials.
+
+## 2026-12-11 — Restore admin two-factor reset
+
+- Root cause: the onboarding account screen replaced the routed `AccountListPage`. Reset remained only in unused `LegacyAccountListPage` and `LegacyAdminUsersPageCurrent`. `POST /api/v1/admin/users/:id/2fa/reset` was still mounted, but it forced `two_factor_required = 1` and wrote no audit event.
+- The live edit modal and row menu now call one `openTwoFactorReset` / `confirmTwoFactorReset` flow. Reset clears the TOTP secret and enrollment, deletes recovery codes, revokes sessions created at or before the reset, preserves the required flag, password, category, role, and onboarding, and audits actor, target, and time without secrets.
+- Enrollment status is separate from the required flag: enrolled, not enrolled, or pending re-enrollment when a `two_factor_reset` audit exists. The account modal keeps a fixed header and footer and scrolls only its body.
+- Implementer and verifier were separated. V1 reviewed the diff and re-ran the focused tests without changing application code. Record: `verification/acceptance-report.md` ID `2FA-RESET`.
+- Automated verification: API typecheck/build PASS; Web typecheck/build PASS; API tests PASS (76 passed, 2 skipped); Web tests PASS (32 passed); focused API 6 passed; focused Web 4 passed; `git diff --check` PASS.
+- No D1 migration, R2 change, secret change, or production data deletion.
+- Production Worker deployment: PASS; version `81684878-4e51-42c3-9006-8b6a8f08e7a5`; assets `index-BDTB_LIm.js` and `index-BuFh0ED3.css`.
+- Production health: PASS (`https://timedock.5029yousuke.workers.dev/health` returned `ok: true`).
+- Production asset check: the deployed script contains the reset button label, confirmation copy, success toast, and onboarding section.
+- Authenticated production modal click: NOT VERIFIED. The browser session was unauthenticated by the time the account list loaded, and no real user was reset. Desktop and phone layout were verified on a local preview using the deployed stylesheet.
